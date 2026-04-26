@@ -1,0 +1,66 @@
+#include <zephyr/device.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/drivers/pwm.h>
+#include <zephyr/kernel.h>
+
+#define MIN_PERIOD PWM_SEC(1U) / 128U
+#define MAX_PERIOD PWM_SEC(1U)
+
+static const struct pwm_dt_spec pwm_led0 = PWM_DT_SPEC_GET(DT_ALIAS(pwm_led0));
+
+void tui_entry(void *p1, void *p2, void *p3)
+{
+    ARG_UNUSED(p1);
+    ARG_UNUSED(p2);
+    ARG_UNUSED(p3);
+
+    uint32_t max_period;
+	uint32_t period;
+    int ret;
+    uint8_t dir = 0U;
+
+    printk("ui thread is running\n");
+    if (!pwm_is_ready_dt(&pwm_led0)) {
+		printk("Error: PWM device %s is not ready\n",
+		       pwm_led0.dev->name);
+        return;
+	}
+
+    printk("Calibrating for channel %d...\n", pwm_led0.channel);
+	max_period = MAX_PERIOD;
+	while (pwm_set_dt(&pwm_led0, max_period, max_period / 2U)) {
+		max_period /= 2U;
+		if (max_period < (4U * MIN_PERIOD)) {
+			printk("Error: PWM device "
+			       "does not support a period at least %lu\n",
+			       4U * MIN_PERIOD);
+			return;
+		}
+	}
+
+    printk("Done calibrating; maximum/minimum periods %u/%lu nsec\n",
+        max_period, MIN_PERIOD);
+    
+
+	period = max_period;
+	while (1) {
+		ret = pwm_set_dt(&pwm_led0, period, period / 2U);
+		if (ret) {
+			printk("Error %d: failed to set pulse width\n", ret);
+			return;
+		}
+		printk("Using period %d\n", period);
+
+		period = dir ? (period * 2U) : (period / 2U);
+		if (period > max_period) {
+			period = max_period / 2U;
+			dir = 0U;
+		} else if (period < MIN_PERIOD) {
+			period = MIN_PERIOD * 2U;
+			dir = 1U;
+		}
+
+		k_sleep(K_SECONDS(4U));
+	}
+}
+K_THREAD_DEFINE(tui, 1024, tui_entry, NULL, NULL, NULL, 7, 0, 0);
